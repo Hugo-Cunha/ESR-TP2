@@ -124,7 +124,9 @@ Exemplo (acordado com o docente): `C — O1`, ligado a `O2` e `O3`, ambos ligado
 
 Na Topologia 3 isto acontece quando morrem o `O2` e o `O3`: o `O4` fica só com o `O3` (o `O5` e o `S2` passam a receber do S1 através dele), guarda a Origem do `O3` (o próprio S1) e, quando o `O3` morre, liga-se diretamente ao S1. O cliente do `O4` fica ~2 s sem vídeo (teste T13).
 
-Limitação: se os dois caminhos falharem ao mesmo tempo (antes da resposta ao `ENDANGERED`), o nó não tem reserva e fica à espera que um deles volte. Código: `servicos/reparacao.py`; testes: `tests/test_falha_dupla.py` (topologia `configs/overlay_falha_dupla.json`) e T13.
+Limitação: se os dois caminhos falharem ao mesmo tempo (antes da resposta ao `ENDANGERED`), o nó não tem reserva e fica à espera que um deles volte. Código: `servicos/reparacao.py`; testes: `tests/test_falha_dupla.py` (topologia `configs/overlay_falha_dupla.json`), T13 e T14.
+
+A reserva só se apaga quando volta o vizinho que a deu. Se voltar só o `O2`, o `O4` parece ter três caminhos (O2, O5 e S2), mas todos passam pelo `O2`; por isso guarda a reserva e, se o `O2` voltar a morrer, reabre o recurso (T14).
 
 ## 6. Execução
 
@@ -168,6 +170,7 @@ ONLY=t9 python3 tests/test_scenarios.py    # apenas um teste
 | T11 | a melhor rota morre → passa-se para a alternativa; quando volta → regressa-se à melhor rota |
 | T12 | numa ligação sem fluxo (O1–O3) passam 0 pacotes de vídeo e só o número previsto de mensagens de controlo |
 | T13 | morte catastrófica: O2 e O3 morrem; o O4 abre uma ligação de recurso ao S1 (~2 s sem vídeo); quando voltam, a árvore regressa à original e a ligação de recurso fecha |
+| T14 | depois do T13 volta só o O2; quando o O2 volta a morrer, o O4 usa a reserva que ainda guardava e reabre o recurso ao S1 |
 | Reparação | em nenhum destes cenários se abre uma ligação de recurso (há sempre alternativa) |
 
 `tests/test_falha_dupla.py` testa o extra da secção 5.1: F1, só um nó do meio morre → muda de rota, **não** abre ligação de recurso, mas envia `ENDANGERED` e guarda a reserva; F2, morre o outro → ligação de recurso, o vídeo volta; um deles volta → regressa à rota normal e a ligação de recurso fecha; F3, igual, com mais um vizinho vivo sem rota; F4, morre o servidor → **ninguém** abre ligação de recurso; F5 (limitação), os dois congelam ao mesmo tempo → sem reserva, não há reparação.

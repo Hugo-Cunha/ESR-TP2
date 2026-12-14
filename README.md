@@ -113,7 +113,7 @@ Os testes correm toda a Topologia 3 numa só máquina, sem CORE (cada nó num IP
 
 ```bash
 cd Projeto
-python3 tests/test_scenarios.py      # 29 verificações (T1–T13)
+python3 tests/test_scenarios.py      # 31 verificações (T1–T14)
 python3 tests/test_falha_dupla.py    # 13 verificações (F1–F5)
 python3 tools/testar_heartbeat.py    # experiência que escolheu o heartbeat de 10 s
 ```

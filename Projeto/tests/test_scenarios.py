@@ -336,12 +336,37 @@ def t13_falha_catastrofica():
     o.stop_all()
 
 
+def t14_volta_so_um():
+    print("T14: depois da falha catastrófica volta só o O2; o O2 volta a morrer -> o O4 reabre o recurso")
+    o = setup("t14")
+    client(o, "C3", "filmeA")
+    client(o, "C4", "filmeA")
+    time.sleep(8)
+    o.kill("O2")
+    time.sleep(4)
+    o.kill("O3")
+    time.sleep(7)
+    o.start("O2", "onode.py")             # o O3 continua em baixo
+    time.sleep(12)
+    check("T14", origem(o, "O4", "S1/filmeA") == "O2" and "já não é precisa" in o.log("O4")
+          and healthy(o, "C3"),
+          "só o O2 voltou: o O4 regressa ao O2 e fecha o recurso (O5 e S2 também passam pelo O2)")
+    o.kill("O2")
+    time.sleep(8)
+    s = o.last_stats("C3")
+    check("T14", o.log("O4").count("a abrir ligação de recurso") == 2 and origem(o, "O4", "S1/filmeA") == "S1"
+          and healthy(o, "C3"),
+          f"o O2 voltou a morrer com o O3 em baixo: o O4 usou a reserva guardada e reabriu o recurso ao S1 "
+          f"(maior falha no C3 {s['maior_falha']})")
+    o.stop_all()
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     tests = [t1_basico, t2_arvore, t3_falha_relay, t4_saida_ordeira, t4b_falha_silenciosa,
              t5_onode_do_cliente, t6_metrica_atraso, t7_escolha_servidor, t8_poda,
              t9_metrica_perdas, t10_route_poisoning, t11_volta_a_melhor_rota, t12_silencio_sem_fluxo,
-             t13_falha_catastrofica]
+             t13_falha_catastrofica, t14_volta_so_um]
     only = os.environ.get("ONLY")
     for t in tests:
         if only and not t.__name__.startswith(only):
@@ -352,11 +377,11 @@ def main():
             check(t.__name__, False, f"exceção: {e!r}")
         for o in TODOS:                   # garante que não ficam processos pendurados
             o.stop_all()
-    if not only:                          # só o T13 deve abrir ligações de recurso
+    if not only:                          # só o T13 e o T14 devem abrir ligações de recurso
         import glob
         n = sum(open(f, errors="replace").read().count("a abrir ligação de recurso")
-                for f in glob.glob(os.path.join(OUT, "*", "*.log")) if os.sep + "t13" + os.sep not in f)
-        check("Reparação", n == 0, f"fora do T13, nenhuma ligação de recurso aberta na Topologia 3 ({n})")
+                for f in glob.glob(os.path.join(OUT, "*", "*.log")) if os.sep + "t13" + os.sep not in f and os.sep + "t14" + os.sep not in f)
+        check("Reparação", n == 0, f"fora do T13 e do T14, nenhuma ligação de recurso aberta na Topologia 3 ({n})")
     ok = sum(1 for r in results if r[1])
     print(f"\n{ok}/{len(results)} verificações passaram")
     with open(os.path.join(OUT, "resultados.md"), "w") as f:

@@ -18,6 +18,8 @@
 #      PESO_RECURSO saltos: só é usada quando não há outro caminho.
 #   4. Quando O2 ou O3 volta, o caminho por ele fica mais curto e passa a ser o
 #      usado; a ligação de recurso fica livre e quem a abriu fecha-a (ADEUS).
+#   5. A reserva só se apaga quando volta o vizinho que a deu (O3). Se voltar só
+#      o O2, a reserva fica guardada: se o O2 voltar a morrer, O1 reabre o recurso.
 #
 # Limitação: se O2 e O3 morrerem ao mesmo tempo (antes da resposta ao
 # ENDANGERED), O1 não tem reserva e fica à espera que um deles volte.
@@ -105,11 +107,14 @@ def verificar_reservas(db):
     for servidor in list(db.reservas):
         reserva = db.reservas[servidor]
         rota = db.rotas.get(servidor)
-        if rota is not None and len(vizinhos_com_caminho(db, rota)) >= 2:
-            del db.reservas[servidor]         # o perigo passou (um vizinho voltou)
+        via = db.vizinhos.get(reserva["via"])
+        via_viva = via is not None and via.ligado()
+        # O perigo só passa quando o vizinho de quem veio a reserva volta. Outros
+        # caminhos podem passar todos pelo mesmo nó (ex.: O5 e S2 recebem do O2).
+        if rota is not None and len(vizinhos_com_caminho(db, rota)) >= 2 and via_viva:
+            del db.reservas[servidor]
             db.em_perigo.pop(servidor, None)
             continue
-        via = db.vizinhos.get(reserva["via"])
         sem_caminho = rota is None or rota.origem is None
         if not (sem_caminho and (via is None or not via.ligado())):
             reserva["sem_caminho_desde"] = None
