@@ -1,0 +1,16 @@
+digraph "S2" {
+  rankdir=TB; nodesep=0.5;
+  node [shape=box, style=rounded, fontname=Helvetica]; edge [fontname=Helvetica];
+  "S2" [shape=box, style="filled,rounded", fillcolor="#eeeeee"];
+  { rank=source; "S2"; }
+  "O2" -> "O1" [style=dashed, color="#888888", label="2", fontsize=10, fontcolor="#666666"];
+  "S2" -> "O2" [style=dashed, color="#888888", label="1", fontsize=10, fontcolor="#666666"];
+  "O2" -> "O3" [style=dashed, color="#888888", label="2", fontsize=10, fontcolor="#666666"];
+  "O2" -> "S1" [style=dashed, color="#888888", label="2", fontsize=10, fontcolor="#666666"];
+  "PC8 (cliente)" [shape=ellipse, style=solid];
+  "O4" -> "PC8 (cliente)" [penwidth=2.5, color="#d62728", label="filmeC", fontsize=10];
+  "PC6 (cliente)" [shape=ellipse, style=solid];
+  "O5" -> "PC6 (cliente)" [penwidth=2.5, color="#1f77b4", label="filmeB", fontsize=10];
+  "S2" -> "O4" [penwidth=2.5, color="#d62728", label="filmeC (1)", fontsize=10];
+  "S2" -> "O5" [penwidth=2.5, color="#1f77b4", label="filmeB (1)", fontsize=10];
+}

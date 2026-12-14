@@ -153,7 +153,12 @@ def escolher_origem(db, rota):
         if v is None or not v.ligado() or agora - rota.candidatos[ip].instante > config.ROTA_TIMEOUT:
             del rota.candidatos[ip]
 
-    # 2) entre os viáveis, o de menor custo (empate: menos saltos; depois menor IP)
+    # 2) custos de TODOS os candidatos com as medições atuais das ligações (senão um
+    #    anúncio acabado de chegar era comparado com custos calculados há segundos)
+    for ip, c in rota.candidatos.items():
+        c.custo = c.anunciado + vizinhos.custo_ligacao(db, ip, rota.servidor)
+
+    # 3) entre os viáveis, o de menor custo (empate: menos saltos; depois menor IP)
     viaveis = {ip: c for ip, c in rota.candidatos.items() if viavel(rota, c)}
     if not viaveis:
         if rota.origem is not None:
@@ -170,13 +175,20 @@ def escolher_origem(db, rota):
     melhor_ip = min(viaveis, key=chave)
     melhor = viaveis[melhor_ip]
     if melhor_ip != rota.origem:
+        if melhor_ip != rota.servidor:
+            # Poison reverse (RIP): o novo pai não pode contar connosco como caminho
+            # para este servidor, porque o nosso caminho passa por ele. O split horizon
+            # só deixa de lhe anunciar; isto retira o que lhe anunciámos antes.
+            vizinhos.enviar(db, melhor_ip, Mensagem(Mensagem.ANUNCIO, dados={
+                "servidor": rota.servidor, "nome": rota.nome_servidor, "streams": rota.streams,
+                "seq": melhor.seq, "custo": None, "saltos": None}))
         if rota.origem:
             log(f"Árvore {rota.nome_servidor}: pai {db.nome_de(rota.origem)} -> {db.nome_de(melhor_ip)} (custo {melhor.custo})")
         else:
             log(f"Árvore {rota.nome_servidor}: pai {db.nome_de(melhor_ip)} (custo {melhor.custo})")
     rota.origem, rota.custo, rota.saltos = melhor_ip, melhor.custo, melhor.saltos
 
-    # 3) atualiza a distância de viabilidade
+    # 4) atualiza a distância de viabilidade
     if melhor.seq > rota.seq_viavel:
         rota.seq_viavel, rota.custo_viavel = melhor.seq, melhor.custo
     else:
@@ -249,11 +261,8 @@ def svc_manter_rotas(db):
                 vizinhos.fechar_janela_perdas(v)
             for servidor in list(db.rotas):
                 rota = db.rotas[servidor]
-                for ip, c in rota.candidatos.items():
-                    if ip in db.vizinhos:
-                        c.custo = c.anunciado + vizinhos.custo_ligacao(db, ip, rota.servidor)
-                escolher_origem(db, rota)
+                escolher_origem(db, rota)         # recalcula os custos com as medições atuais
                 if rota.sem_caminho_desde and time.time() - rota.sem_caminho_desde > config.ROTA_ESQUECER:
                     log(f"Servidor {rota.nome_servidor} removido da tabela")
                     del db.rotas[servidor]
-            fluxos.atualizar(db)
+            fluxos.atualizar(db, so_urgente=False)

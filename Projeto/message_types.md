@@ -88,7 +88,8 @@ Regras de processamento:
 - custo do candidato = `custo` + custo da ligação por onde o anúncio chegou;
 - a **Origem** é o candidato **viável** de menor custo (empate: menos saltos, depois menor IP). É viável se `seq` for mais recente do que o conhecido, ou se, com o mesmo `seq`, o `custo` anunciado for estritamente inferior ao melhor custo já obtido (condição de viabilidade do Babel/EIGRP);
 - cada ronda (`seq`) é reenviada uma única vez (ou de novo, se o custo melhorar), **a todos os vizinhos exceto a Origem** (*split horizon*);
-- quem fica sem candidato viável envia de imediato um ANUNCIO com `custo: null` a todos os vizinhos.
+- quem fica sem candidato viável envia de imediato um ANUNCIO com `custo: null` a todos os vizinhos;
+- quem escolhe um pai novo envia-lhe um ANUNCIO com `custo: null` para esse servidor (*poison reverse*): o pai deixa de contar com um caminho que passa por ele.
 
 ## PEDIDO_SEQ
 Enviada por um nó que ficou **sem candidato viável** para um servidor (logo a seguir ao *poisoning*), aos vizinhos que ainda lá chegam. Cada nó passa-a à sua Origem até chegar ao servidor, que se anuncia logo com um `seq` novo (como o *seqno request* do Babel). Evita esperar pelo próximo heartbeat. Só existe em falhas e está limitada a 1 por segundo por servidor.

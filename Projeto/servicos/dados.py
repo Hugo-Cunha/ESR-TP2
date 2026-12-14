@@ -88,8 +88,8 @@ def svc_receber_dados(db):
                 vizinhos.registar_seq_recebido(v, seq_ligacao)
             rota = db.rotas.get(servidor)
             fluxo = db.fluxos.get((servidor, stream))
-            # só aceitamos o pacote se vier da nossa Origem para esse servidor
-            if rota is None or fluxo is None or rota.origem != ip_origem:
+            # RPF: só aceitamos o pacote se vier do pai a quem pedimos este fluxo
+            if rota is None or fluxo is None or fluxo.pedido_a != ip_origem:
                 continue
             destinos, clientes = list(fluxo.destinos), list(fluxo.clientes)
         # uma cópia para cada destino e para cada cliente ligado a este nó

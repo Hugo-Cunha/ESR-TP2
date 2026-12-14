@@ -1,0 +1,20 @@
+digraph "S1" {
+  rankdir=TB; nodesep=0.5;
+  node [shape=box, style=rounded, fontname=Helvetica]; edge [fontname=Helvetica];
+  "S1" [shape=box, style="filled,rounded", fillcolor="#eeeeee"];
+  { rank=source; "S1"; }
+  "S1" -> "O1" [style=dashed, color="#888888", label="1", fontsize=10, fontcolor="#666666"];
+  "O2" -> "S2" [style=dashed, color="#888888", label="2", fontsize=10, fontcolor="#666666"];
+  "O2" -> "O4" [penwidth=2.5, color="#1f77b4", label="filmeA (2)", fontsize=10];
+  "O2" -> "O5" [penwidth=2.5, color="#1f77b4", label="filmeA (2)", fontsize=10];
+  "PC5 (cliente)" [shape=ellipse, style=solid];
+  "O2" -> "PC5 (cliente)" [penwidth=2.5, color="#1f77b4", label="filmeA", fontsize=10];
+  "PC3 (cliente)" [shape=ellipse, style=solid];
+  "O3" -> "PC3 (cliente)" [penwidth=2.5, color="#1f77b4", label="filmeA", fontsize=10];
+  "PC8 (cliente)" [shape=ellipse, style=solid];
+  "O4" -> "PC8 (cliente)" [penwidth=2.5, color="#1f77b4", label="filmeA", fontsize=10];
+  "PC6 (cliente)" [shape=ellipse, style=solid];
+  "O5" -> "PC6 (cliente)" [penwidth=2.5, color="#1f77b4", label="filmeA", fontsize=10];
+  "S1" -> "O2" [penwidth=2.5, color="#1f77b4", label="filmeA (1)", fontsize=10];
+  "S1" -> "O3" [penwidth=2.5, color="#1f77b4", label="filmeA (1)", fontsize=10];
+}

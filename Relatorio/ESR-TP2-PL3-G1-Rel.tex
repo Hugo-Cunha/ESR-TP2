@@ -1,0 +1,483 @@
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[utf8]{inputenc}
+\usepackage[portuguese]{babel}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,calc,babel}
+\usepackage{subcaption}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue!50!black}
+
+\lstset{basicstyle=\ttfamily\scriptsize,columns=fullflexible,keepspaces=true,
+        frame=single,framerule=0.3pt,aboveskip=4pt,belowskip=4pt,upquote=true,
+        literate={×}{{$\times$}}1 {é}{{\'e}}1 {á}{{\'a}}1 {ç}{{\c{c}}}1 {ã}{{\~a}}1 {í}{{\'i}}1}
+\newcommand{\msg}[1]{\texttt{#1}}
+\renewcommand{\arraystretch}{1.1}
+
+\renewcommand{\topfraction}{0.95}\renewcommand{\textfraction}{0.05}\renewcommand{\floatpagefraction}{0.8}
+\begin{document}
+\renewcommand{\keywordname}{{\bfseries Palavras-chave:}}
+
+\title{\includegraphics[width=2.3cm]{fig/uminho.png}\\[8pt]
+TP2 -- Serviço \emph{Over the Top} para entrega de multimédia}
+\titlerunning{TP2 -- Serviço OTT para entrega de multimédia}
+
+\author{Diogo Costa \and João Tomás \and Hugo Cunha}
+\authorrunning{D. Costa, J. Tomás, H. Cunha}
+\institute{Universidade do Minho, Escola de Engenharia\\
+Engenharia de Serviços em Rede -- Perfil A\\
+Grupo PL31, Turno PL3\\
+\email{\{pg63943, pg63985, pg63972\}@alunos.uminho.pt}}
+
+\maketitle
+
+\begin{abstract}
+Este relatório descreve um serviço \emph{Over the Top} (OTT) de vídeo em tempo real sobre um \emph{overlay} aplicacional, testado no CORE. Cada nó do \emph{overlay} conhece apenas os seus vizinhos e, para cada servidor, o próximo salto e o custo; as rotas são construídas por anúncios periódicos dos servidores, com um vetor de distâncias livre de ciclos. Os fluxos seguem árvores ativadas pelos recetores, com uma cópia por ligação, e a métrica combina saltos, RTT, perdas e carga sem sondas adicionais. Numa ligação sem fluxo só passa um \emph{heartbeat} a cada 10\,s. Como extra, o \emph{overlay} repara-se em falhas duplas: um nó que fica com um só caminho pergunta (\msg{ENDANGERED}) qual é o próximo salto e, se esse caminho também cair, liga-se diretamente a ele.
+\keywords{OTT \and Rede overlay \and Multicast aplicacional \and Vetor de distâncias \and RTP}
+\end{abstract}
+
+%=====================================================================
+\section{Introdução}
+
+Uma forma de entregar vídeo em tempo real a muitos clientes é construir, na camada aplicacional, uma rede \emph{overlay} cujos nós reencaminham e replicam os fluxos, para que o servidor não envie uma cópia por cliente. O objetivo deste trabalho é prototipar um desses serviços: dois servidores com \emph{streams} sobrepostas entregam vídeo a vários clientes através de nós intermédios (\emph{onodes}), com o menor atraso e a menor largura de banda. Os serviços OTT comerciais resolvem o mesmo problema com CDNs~\cite{esr2}. Do ponto de vista da comunicação de grupo, trata-se de \emph{multicast} ao nível da aplicação: o \emph{multicast} IP não está disponível de forma generalizada, pelo que a replicação dos pacotes é feita pelos nós do \emph{overlay} e não pelos \emph{routers}~\cite{esrmc}.
+
+O trabalho seguiu as etapas sugeridas no enunciado: construção da topologia \emph{overlay} (Etapa~1), construção das rotas para os fluxos (Etapa~2), teste dos percursos com \msg{PING} (Etapa~3) e \emph{streaming} (Etapa~4), a que se juntaram a monitorização dinâmica das ligações e a recuperação de falhas. O relatório segue a estrutura recomendada no enunciado e termina com uma discussão das decisões face à teoria (Secção~\ref{sec:disc}).
+
+%=====================================================================
+\section{Arquitetura da solução}\label{sec:arq}
+
+A solução tem quatro componentes, implementados em Python~3 apenas com a biblioteca padrão (mais PIL/Tk na interface do cliente). A linguagem foi escolhida por já estar disponível nos nós do CORE e por ser a do código de apoio~\cite{kurose}. A Fig.~\ref{fig:overlay} mostra a Topologia~3, o cenário mais complexo: a rede física (\emph{underlay}) e, por cima, o \emph{overlay} que construímos.
+
+\begin{figure}[t]
+\centering
+% gerada por fig/gen_underlay_overlay.py a partir de Topologia_test3.xml
+\resizebox{0.92\textwidth}{!}{%
+\begin{tikzpicture}
+\fill[black!4] (-0.68,-0.19) -- (8.72,-0.19) -- (12.56,2.42) -- (3.17,2.42) -- cycle;
+\node[font=\scriptsize\bfseries,anchor=west] at (8.77,-0.04) {Underlay (CORE)};
+
+\fill[blue!5] (-0.68,3.11) -- (8.72,3.11) -- (12.56,5.71) -- (3.17,5.71) -- cycle;
+\node[font=\scriptsize\bfseries,anchor=west] at (8.77,3.26) {Overlay};
+
+\draw[black!35,line width=0.4pt] (4.23,2.08) -- (4.99,1.88);
+\draw[black!35,line width=0.4pt] (3.10,1.92) -- (4.99,1.88);
+\draw[black!35,line width=0.4pt] (2.83,1.73) -- (4.99,1.88);
+\draw[black!35,line width=0.4pt] (4.99,1.88) -- (4.02,1.58);
+\draw[black!35,line width=0.4pt] (6.61,1.73) -- (8.41,1.74);
+\draw[black!35,line width=0.4pt] (8.41,1.74) -- (7.88,1.20);
+\draw[black!35,line width=0.4pt] (7.88,1.20) -- (7.64,0.62);
+\draw[black!35,line width=0.4pt] (7.64,0.62) -- (4.78,0.61);
+\draw[black!35,line width=0.4pt] (4.78,0.61) -- (2.85,0.36);
+\draw[black!35,line width=0.4pt] (2.85,0.36) -- (2.93,0.90);
+\draw[black!35,line width=0.4pt] (2.93,0.90) -- (4.02,1.58);
+\draw[black!35,line width=0.4pt] (4.02,1.58) -- (5.08,1.24);
+\draw[black!35,line width=0.4pt] (5.08,1.24) -- (4.78,0.61);
+\draw[black!35,line width=0.4pt] (5.08,1.24) -- (2.93,0.90);
+\draw[black!35,line width=0.4pt] (4.78,0.61) -- (6.60,1.20);
+\draw[black!35,line width=0.4pt] (7.07,2.10) -- (6.61,1.73);
+\draw[black!35,line width=0.4pt] (5.08,1.24) -- (6.61,1.73);
+\draw[black!35,line width=0.4pt] (6.60,1.20) -- (7.64,0.62);
+\draw[black!35,line width=0.4pt] (4.78,0.61) -- (4.31,0.20);
+\draw[black!35,line width=0.4pt] (4.02,1.58) -- (6.61,1.73);
+\draw[black!35,line width=0.4pt] (5.27,0.11) -- (4.31,0.20);
+\draw[black!35,line width=0.4pt] (1.12,0.50) -- (1.95,0.87);
+\draw[black!35,line width=0.4pt] (8.38,2.10) -- (7.07,2.10);
+\draw[black!35,line width=0.4pt] (9.86,1.62) -- (8.74,1.32);
+\draw[black!35,line width=0.4pt] (8.79,0.96) -- (8.74,1.32);
+\draw[black!35,line width=0.4pt] (8.74,1.32) -- (7.88,1.20);
+\draw[black!35,line width=0.4pt] (6.61,1.73) -- (6.60,1.20);
+\draw[black!35,line width=0.4pt] (2.98,0.07) -- (4.31,0.20);
+\draw[black!35,line width=0.4pt] (6.60,1.20) -- (8.41,1.74);
+\draw[black!35,line width=0.4pt] (5.74,2.11) -- (7.07,2.10);
+\draw[black!35,line width=0.4pt] (2.07,1.19) -- (1.95,0.87);
+\draw[black!35,line width=0.4pt] (1.95,0.87) -- (2.93,0.90);
+\draw[black!35,line width=0.4pt] (8.74,1.32) -- (10.18,1.31);
+\node[rectangle,draw=blue!70!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (8.79,0.96) {};\node[font=\fontsize{5.2}{6}\selectfont,blue!70!black,below=0.6pt] at (8.79,0.96) {PC1};
+\node[rectangle,draw=blue!70!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (9.86,1.62) {};\node[font=\fontsize{5.2}{6}\selectfont,blue!70!black,above=0.6pt] at (9.86,1.62) {Server};
+\node[rectangle,draw=green!45!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (8.38,2.10) {};\node[font=\fontsize{5.2}{6}\selectfont,green!45!black,above=0.6pt] at (8.38,2.10) {PC5};
+\node[rectangle,draw=blue!70!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (5.74,2.11) {};\node[font=\fontsize{5.2}{6}\selectfont,blue!70!black,above=0.6pt] at (5.74,2.11) {PC4};
+\node[rectangle,draw=green!45!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (4.23,2.08) {};\node[font=\fontsize{5.2}{6}\selectfont,green!45!black,above=0.6pt] at (4.23,2.08) {PC6};
+\node[rectangle,draw=blue!70!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (2.83,1.73) {};\node[font=\fontsize{5.2}{6}\selectfont,blue!70!black,below=0.6pt] at (2.83,1.73) {PC7};
+\node[rectangle,draw=blue!70!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (3.10,1.92) {};\node[font=\fontsize{5.2}{6}\selectfont,blue!70!black,above=0.6pt] at (3.10,1.92) {Server2};
+\node[rectangle,draw=green!45!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (2.07,1.19) {};\node[font=\fontsize{5.2}{6}\selectfont,green!45!black,below=0.6pt] at (2.07,1.19) {PC8};
+\node[rectangle,draw=blue!70!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (1.12,0.50) {};\node[font=\fontsize{5.2}{6}\selectfont,blue!70!black,below=0.6pt] at (1.12,0.50) {PC9};
+\node[rectangle,draw=green!45!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (2.98,0.07) {};\node[font=\fontsize{5.2}{6}\selectfont,green!45!black,below=0.6pt] at (2.98,0.07) {PC3};
+\node[rectangle,draw=blue!70!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (5.27,0.11) {};\node[font=\fontsize{5.2}{6}\selectfont,blue!70!black,below=0.6pt] at (5.27,0.11) {PC2};
+\node[circle,fill=black!55,inner sep=1.1pt] at (2.85,0.36) {};\node[font=\fontsize{4.6}{5}\selectfont,black!60,above right=-1pt] at (2.85,0.36) {R8};
+\node[circle,fill=black!55,inner sep=1.1pt] at (4.78,0.61) {};\node[font=\fontsize{4.6}{5}\selectfont,black!60,above right=-1pt] at (4.78,0.61) {R6};
+\node[circle,fill=black!55,inner sep=1.1pt] at (2.93,0.90) {};\node[font=\fontsize{4.6}{5}\selectfont,black!60,above right=-1pt] at (2.93,0.90) {R10};
+\node[circle,fill=black!55,inner sep=1.1pt] at (4.02,1.58) {};\node[font=\fontsize{4.6}{5}\selectfont,black!60,above right=-1pt] at (4.02,1.58) {R9};
+\node[circle,fill=black!55,inner sep=1.1pt] at (6.61,1.73) {};\node[font=\fontsize{4.6}{5}\selectfont,black!60,above right=-1pt] at (6.61,1.73) {R5};
+\node[circle,fill=black!55,inner sep=1.1pt] at (8.41,1.74) {};\node[font=\fontsize{4.6}{5}\selectfont,black!60,below right=-1pt] at (8.41,1.74) {R2};
+\node[circle,fill=black!55,inner sep=1.1pt] at (7.88,1.20) {};\node[font=\fontsize{4.6}{5}\selectfont,black!60,above right=-1pt] at (7.88,1.20) {R1};
+\node[circle,fill=black!55,inner sep=1.1pt] at (7.64,0.62) {};\node[font=\fontsize{4.6}{5}\selectfont,black!60,above right=-1pt] at (7.64,0.62) {R3};
+\node[circle,fill=black!55,inner sep=1.1pt] at (6.60,1.20) {};\node[font=\fontsize{4.6}{5}\selectfont,black!60,above right=-1pt] at (6.60,1.20) {R4};
+\node[circle,fill=black!55,inner sep=1.1pt] at (5.08,1.24) {};\node[font=\fontsize{4.6}{5}\selectfont,black!60,above right=-1pt] at (5.08,1.24) {R7};
+\node[rectangle,draw=orange!80!black,fill=white,line width=0.5pt,minimum width=5pt,minimum height=3.5pt,inner sep=0pt] at (10.18,1.31) {};\node[font=\fontsize{5.2}{6}\selectfont,orange!80!black,right=0.6pt] at (10.18,1.31) {Boot.};
+\node[rectangle,fill=black!35,minimum size=3pt,inner sep=0pt] at (8.74,1.32) {};
+\node[rectangle,fill=black!35,minimum size=3pt,inner sep=0pt] at (7.07,2.10) {};
+\node[rectangle,fill=black!35,minimum size=3pt,inner sep=0pt] at (4.99,1.88) {};
+\node[rectangle,fill=black!35,minimum size=3pt,inner sep=0pt] at (1.95,0.87) {};
+\node[rectangle,fill=black!35,minimum size=3pt,inner sep=0pt] at (4.31,0.20) {};
+\draw[blue!50,dashed,line width=0.35pt] (9.86,1.68) -- (9.86,4.76);
+\draw[blue!50,dashed,line width=0.35pt] (3.10,1.98) -- (3.10,5.06);
+\draw[blue!50,dashed,line width=0.35pt] (8.79,1.02) -- (8.79,4.10);
+\draw[blue!50,dashed,line width=0.35pt] (5.74,2.17) -- (5.74,5.25);
+\draw[blue!50,dashed,line width=0.35pt] (5.27,0.17) -- (5.27,3.25);
+\draw[blue!50,dashed,line width=0.35pt] (1.12,0.56) -- (1.12,3.64);
+\draw[blue!50,dashed,line width=0.35pt] (2.83,1.79) -- (2.83,4.87);
+\draw[blue!70!black,line width=0.8pt] (9.86,4.92) -- (8.79,4.26);
+\draw[blue!70!black,line width=0.8pt] (9.86,4.92) -- (5.74,5.41);
+\draw[blue!70!black,line width=0.8pt] (9.86,4.92) -- (5.27,3.41);
+\draw[blue!70!black,line width=0.8pt] (3.10,5.22) -- (5.74,5.41);
+\draw[blue!70!black,line width=0.8pt] (3.10,5.22) -- (1.12,3.80);
+\draw[blue!70!black,line width=0.8pt] (3.10,5.22) -- (2.83,5.03);
+\draw[blue!70!black,line width=0.8pt] (8.79,4.26) -- (5.74,5.41);
+\draw[blue!70!black,line width=0.8pt] (8.79,4.26) -- (5.27,3.41);
+\draw[blue!70!black,line width=0.8pt] (5.74,5.41) -- (5.27,3.41);
+\draw[blue!70!black,line width=0.8pt] (5.74,5.41) -- (1.12,3.80);
+\draw[blue!70!black,line width=0.8pt] (5.74,5.41) -- (2.83,5.03);
+\draw[blue!70!black,line width=0.8pt] (5.27,3.41) -- (1.12,3.80);
+\draw[blue!70!black,line width=0.8pt] (1.12,3.80) -- (2.83,5.03);
+\node[rectangle,rounded corners=1pt,fill=blue!55!black,text=white,font=\fontsize{6.5}{7}\selectfont\bfseries,inner sep=1.4pt] at (9.86,4.92) {S1};
+\node[rectangle,rounded corners=1pt,fill=blue!55!black,text=white,font=\fontsize{6.5}{7}\selectfont\bfseries,inner sep=1.4pt] at (3.10,5.22) {S2};
+\node[circle,draw=blue!70!black,fill=white,line width=0.6pt,font=\fontsize{6.5}{7}\selectfont\bfseries,inner sep=0.6pt,minimum size=9pt] at (8.79,4.26) {O1};
+\node[circle,draw=blue!70!black,fill=white,line width=0.6pt,font=\fontsize{6.5}{7}\selectfont\bfseries,inner sep=0.6pt,minimum size=9pt] at (5.74,5.41) {O2};
+\node[circle,draw=blue!70!black,fill=white,line width=0.6pt,font=\fontsize{6.5}{7}\selectfont\bfseries,inner sep=0.6pt,minimum size=9pt] at (5.27,3.41) {O3};
+\node[circle,draw=blue!70!black,fill=white,line width=0.6pt,font=\fontsize{6.5}{7}\selectfont\bfseries,inner sep=0.6pt,minimum size=9pt] at (1.12,3.80) {O4};
+\node[circle,draw=blue!70!black,fill=white,line width=0.6pt,font=\fontsize{6.5}{7}\selectfont\bfseries,inner sep=0.6pt,minimum size=9pt] at (2.83,5.03) {O5};
+\end{tikzpicture}}
+\caption{Topologia~3 em duas camadas. Em baixo, o \emph{underlay} do CORE (10 \emph{routers} com OSPF, 5 \emph{switches} e os PCs); em cima, o \emph{overlay}. Cada servidor ou \emph{onode} corre num PC (tracejado) e cada ligação do \emph{overlay} é uma ligação TCP sobre um caminho IP de vários saltos. Os clientes (a verde: PC5\,$\rightarrow$\,O2, PC3\,$\rightarrow$\,O3, PC8\,$\rightarrow$\,O4, PC6\,$\rightarrow$\,O5) não são nós do \emph{overlay}. S1: filmeA, filmeB, movie; S2: filmeB, filmeC.}
+\label{fig:overlay}
+\end{figure}
+
+\subsection{Bootstrapper}
+Seguimos a Estratégia~2 do enunciado: um nó predeterminado ajuda a construir a rede. O \emph{bootstrapper} lê um JSON com os nós e os seus vizinhos e responde a cada registo com o nome e os vizinhos; não guarda estado nem volta a intervir. Corre num PC dedicado, para não acumular funções no servidor. Só é preciso na entrada: se falhar, o \emph{overlay} continua a funcionar, mas não entram nós novos.
+
+
+\subsection{oNode}
+É o nó do \emph{overlay} (\texttt{python3 onode.py <ip\_bootstrapper>}): mantém as rotas e a sua parte das árvores, reencaminha o vídeo e atende os clientes da sua rede local. Por servidor, conhece apenas o próximo salto (a \emph{Origem}), o custo e as alternativas; nunca conhece o caminho completo nem a topologia.
+
+\subsection{Servidor}
+Um servidor é um \emph{onode} que, além disso, se anuncia periodicamente e emite as suas \emph{streams}: \texttt{python3 servidor.py <ip\_bootstrapper> filmeA filmeB movie}. Há dois servidores com \emph{streams} sobrepostas (S1: filmeA, filmeB e movie; S2: filmeB e filmeC), o que permite escolher o servidor mais próximo e trocar de servidor quando um falha.
+
+\subsection{Cliente}
+O cliente \textbf{não} é um nó do \emph{overlay}: só conhece o IP do \emph{onode} à sua frente, a quem pede uma \emph{stream} (\texttt{python3 cliente.py <ip\_onode> filmeB}). Não escolhe caminho nem servidor; essas decisões cabem ao \emph{onode}. A reprodução usa a interface do código de apoio~\cite{kurose} (Play/Pause/Teardown); no terminal, o cliente só escreve eventos (começou a receber, ficou sem vídeo, a fonte mudou). Recebe apenas pacotes RTP: o \emph{onode} retira o cabeçalho do \emph{overlay}, pelo que o cliente não fica a saber de que servidor vem o vídeo nem por que caminho.
+
+%=====================================================================
+\section{Especificação dos protocolos}\label{sec:prot}
+
+O \textbf{controlo} usa uma ligação TCP persistente por par de vizinhos, fiável e ordenada; o seu fecho deteta logo a saída de um vizinho. Para evitar ligações duplicadas, só o nó de IP menor inicia a ligação, e o algoritmo de Nagle é desativado (\texttt{TCP\_NODELAY}), porque juntava mensagens pequenas e as atrasava até cerca de 40\,ms, inflacionando o RTT medido. Os \textbf{dados} usam UDP com RTP. O vídeo em tempo real tolera perdas, mas não atrasos~\cite{esr2}, e as retransmissões do TCP atrasariam as \emph{frames} seguintes. Portas: TCP 5000 (registo no \emph{bootstrapper}), TCP 6000 (controlo entre vizinhos), UDP 6001 (vídeo), UDP 6003 (cliente $\leftrightarrow$ \emph{onode}) e TCP 6002 local (comandos de gestão).
+
+
+\subsection{Formato das mensagens protocolares}
+
+\subsubsection{Controlo.} Cada mensagem é um objeto JSON numa linha, com os campos \texttt{tipo}, \texttt{origem} (IP de quem envia) e \texttt{dados}. O JSON foi escolhido por ser legível no Wireshark; o volume de controlo é pequeno. Por exemplo:
+\begin{lstlisting}
+{"tipo": "ANUNCIO", "origem": "10.0.17.20",
+ "dados": {"servidor": "10.0.18.20", "nome": "S1", "streams": ["filmeA", "filmeB"],
+           "seq": 1761569000123, "custo": 1, "saltos": 1}}
+\end{lstlisting}
+A Tabela~\ref{tab:msgs} lista os tipos de mensagem.
+
+\begin{table}[t]
+\centering\scriptsize
+\caption{Mensagens de controlo.}\label{tab:msgs}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright}p{2.9cm}>{\raggedright}p{2.1cm}>{\raggedright}p{2.5cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Tipo & De $\rightarrow$ Para & Dados & Função \\
+\midrule
+\msg{REGISTO}, \msg{BOAS\_VINDAS} & nó $\leftrightarrow$ bootstrapper & nome, vizinhos & entrada no \emph{overlay} (\msg{ERRO} se o IP não existir) \\
+\msg{OLA} & vizinho $\leftrightarrow$ vizinho & nome, recurso & abre a ligação \\
+\msg{ALIVE}, \msg{ALIVE\_RESP} & vizinho $\leftrightarrow$ vizinho & $t$ & a cada 10\,s: nós congelados e RTT local \\
+\msg{ADEUS} & nó $\rightarrow$ vizinhos & -- & saída ordeira \\
+\msg{ANUNCIO} & servidor $\rightarrow$ $\cdots$ & servidor, streams, seq, custo, saltos & a cada 10\,s; constrói as rotas; \texttt{custo: null} = infinito \\
+\msg{PEDIDO\_SEQ} & nó $\rightarrow$ Origens $\rightarrow$ servidor & servidor & só em falhas: pede um anúncio novo (Babel) \\
+\msg{ENDANGERED}, \msg{\_RESP} & nó $\leftrightarrow$ último vizinho com caminho & servidor; IP da Origem & só em perigo de falha dupla (Secção~\ref{sec:reparacao}) \\
+\msg{ATIVAR}, \msg{DESATIVAR} & nó $\rightarrow$ a sua Origem & servidor, stream & ativa um ramo (refrescado a cada 10\,s, só onde há fluxo) / poda \\
+\msg{PING} & servidor $\rightarrow$ Destinos & servidor, stream, $t_0$, caminho & teste dos percursos (Etapa~3) \\
+\msg{PEDIR}, \msg{PEDIR\_RESP}, \msg{PARAR} & cliente $\leftrightarrow$ onode & stream, estado & pedido de uma \emph{stream} (a cada 1\,s) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Dados.} Cada \emph{frame} vai num datagrama UDP com um cabeçalho binário do \emph{overlay} (20\,B + nome da \emph{stream}) seguido do pacote RTP (Fig.~\ref{fig:pacote}). O cabeçalho é binário (\texttt{struct "!2sBI4sdB"}) porque acompanha cada pacote, 20 vezes por segundo.
+
+\begin{figure}[t]
+\centering\scriptsize
+\begin{tabular}{|c|c|c|c|c|c|c|c|}
+\hline
+\texttt{'OT'} & saltos & seq\_ligação & IP servidor & $t_{envio}$ & len & stream & RTP (12\,B) + JPEG\\
+2\,B & 1\,B & 4\,B & 4\,B & 8\,B & 1\,B & len\,B & \\
+\hline
+\end{tabular}
+\caption{Pacote de dados. \texttt{saltos} é incrementado em cada \emph{onode}; \texttt{seq\_ligação} é numerado \textbf{por ligação} e reescrito em cada salto, para medir as perdas de cada ligação (informativas); servidor e \emph{stream} identificam o fluxo. Este cabeçalho só circula entre \emph{onodes}: ao cliente chega apenas o RTP.}
+\label{fig:pacote}
+\end{figure}
+
+O cabeçalho RTP~\cite{rtp} é construído bit a bit: V=2, P=0, X=0, CC=0, M=0, PT=26 (JPEG), número de sequência por \emph{frame}, \emph{timestamp} num relógio de 90\,kHz e SSRC aleatório em cada arranque do servidor~\cite{rtp}, para o cliente reconhecer uma fonte nova quando o servidor reinicia (o número de sequência recomeça). O \texttt{seq\_ligação} mede perdas numa ligação e serve a métrica; o número de sequência RTP mede perdas fim-a-fim e serve as estatísticas do cliente. O campo $t_{envio}$ (8\,B) é a hora de envio no servidor e é só informativo: o protocolo não o usa, porque medir o atraso num sentido exigiria relógios sincronizados.
+
+\subsection{Interações}
+
+A Fig.~\ref{fig:seq} mostra a sequência típica, descrita a seguir.
+
+\begin{enumerate}
+\item \textbf{Entrada.} \msg{REGISTO}/\msg{BOAS\_VINDAS} com o \emph{bootstrapper}; \msg{OLA} com cada vizinho; depois \msg{ALIVE} a cada \emph{heartbeat}.
+\item \textbf{Anúncios.} O servidor envia \msg{ANUNCIO} (com \texttt{seq}); cada nó soma o custo da ligação, escolhe a melhor Origem \emph{viável} e reenvia aos vizinhos, exceto à Origem.
+\item \textbf{Pedido.} O cliente envia \msg{PEDIR}; o \emph{onode} escolhe o servidor e envia \msg{ATIVAR} à sua Origem; cada nó regista o remetente como filho (Destino) e, se ainda não recebia o fluxo, pede-o à sua Origem.
+\item \textbf{Dados e fim.} Cada nó aceita o vídeo só do pai a quem o pediu e replica-o para os filhos; sem filhos, envia \msg{DESATIVAR} (poda). Ao mudar de pai, o fluxo é cancelado no antigo (\msg{DESATIVAR}). Tudo é \emph{soft state}.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[font=\small,>={Stealth[length=1.8mm]},y=0.7cm]
+  \node[draw,rounded corners=2pt,fill=gray!12,minimum width=22mm] at (0,0.4) {Cliente (PC3)};
+  \draw[gray] (0,0.1) -- (0,-6.30);
+  \node[draw,rounded corners=2pt,fill=gray!12,minimum width=22mm] at (3.6,0.4) {O3 (PC2)};
+  \draw[gray] (3.6,0.1) -- (3.6,-6.30);
+  \node[draw,rounded corners=2pt,fill=gray!12,minimum width=22mm] at (7.4,0.4) {S1 (Server)};
+  \draw[gray] (7.4,0.1) -- (7.4,-6.30);
+  \node[draw,rounded corners=2pt,fill=gray!12,minimum width=22mm] at (11.0,0.4) {Bootstrapper};
+  \draw[gray] (11.0,0.1) -- (11.0,-6.30);
+  \draw[->] (3.6,-0.50) -- node[above=-1pt,inner sep=1.5pt] {REGISTO} (11.0,-0.50);
+  \draw[->] (11.0,-1.00) -- node[above=-1pt,inner sep=1.5pt] {BOAS\_VINDAS (vizinhos)} (3.6,-1.00);
+  \draw[->] (3.6,-1.50) -- node[above=-1pt,inner sep=1.5pt] {OLA} (7.4,-1.50);
+  \draw[->] (7.4,-2.00) -- node[above=-1pt,inner sep=1.5pt] {OLA} (3.6,-2.00);
+  \draw[->] (7.4,-2.50) -- node[above=-1pt,inner sep=1.5pt] {ANUNCIO (seq, custo 0)} (3.6,-2.50);
+  \draw[->] (0,-3.00) -- node[above=-1pt,inner sep=1.5pt] {PEDIR filmeB} (3.6,-3.00);
+  \draw[->] (3.6,-3.50) -- node[above=-1pt,inner sep=1.5pt] {PEDIR\_RESP (a enviar)} (0,-3.50);
+  \draw[->] (3.6,-4.00) -- node[above=-1pt,inner sep=1.5pt] {ATIVAR S1/filmeB} (7.4,-4.00);
+  \draw[->,densely dashed] (7.4,-4.50) -- node[above=-1pt,inner sep=1.5pt] {dados: OT + RTP} (3.6,-4.50);
+  \draw[->,densely dashed] (3.6,-5.00) -- node[above=-1pt,inner sep=1.5pt] {dados: OT + RTP} (0,-5.00);
+  \draw[->] (0,-5.50) -- node[above=-1pt,inner sep=1.5pt] {PEDIR (a cada 1 s)} (3.6,-5.50);
+  \draw[->] (3.6,-6.00) -- node[above=-1pt,inner sep=1.5pt] {ATIVAR (a cada 10 s)} (7.4,-6.00);
+\end{tikzpicture}}
+\caption{Interações principais: entrada no \emph{overlay}, anúncio, pedido do cliente, ativação do ramo e envio dos dados.}
+\label{fig:seq}
+\end{figure}
+
+%=====================================================================
+\section{Implementação}\label{sec:impl}
+
+\subsection{Etapa 1: Construção da topologia \emph{overlay}}
+Cada nó é um processo com uma \emph{thread} por serviço (ligações, \msg{ALIVE}, rotas, fluxos, dados, clientes). O estado partilhado (vizinhos, rotas, fluxos, clientes) está concentrado numa classe \texttt{Database}, protegida por um \emph{lock}. A lógica está separada por função: \texttt{vizinhos.py}, \texttt{rotas.py}, \texttt{fluxos.py}, \texttt{dados.py}, \texttt{clientes.py} e \texttt{reparacao.py}. Um nó que reinicia volta a registar-se, a ligar-se aos vizinhos e recebe de imediato as rotas conhecidas.
+
+\subsection{Etapa 2: Construção das rotas para os fluxos}
+Seguimos a Estratégia~1 (iniciativa do servidor). Se o anúncio levasse o caminho (\emph{path vector}), cada nó ficaria a conhecer a rota; por indicação do docente, os nós conhecem apenas a Origem e o custo. Usamos por isso um protocolo de vetor de distâncias, e os ciclos e a contagem até ao infinito são evitados com mecanismos do DSDV e do Babel~\cite{babel}:
+\begin{itemize}
+\item \textbf{Número de sequência} do servidor, que distingue informação nova de antiga. É a hora em ms, e não um contador, para que não volte a 0 quando o servidor reinicia.
+\item \textbf{\emph{Split horizon} e \emph{poison reverse}}: a rota não é anunciada ao vizinho de quem foi aprendida (nem ao servidor), e o novo pai recebe \texttt{custo: null}, retirando o que lhe foi anunciado antes.
+\item \textbf{Condição de viabilidade}: um candidato só é aceite se tiver um \texttt{seq} mais recente, ou o mesmo \texttt{seq} e um custo anunciado estritamente inferior ao melhor custo já obtido nessa ronda. Um vizinho que dependa de nós anuncia sempre mais do que nós, logo nunca é viável.
+\item \textbf{\emph{Route poisoning}}: um nó que fica sem candidato viável anuncia de imediato custo infinito (\texttt{custo: null}), em vez de os vizinhos esperarem pelo \emph{timeout}.
+\end{itemize}
+
+Cada nó guarda todos os candidatos e não só o melhor, pelo que a troca de Origem perante uma falha é imediata. Os empates resolvem-se pelo menor número de saltos e depois pelo menor IP. A tabela pedida no enunciado (Fluxo, Custo, Origem, Destinos, Estado) é mostrada pelo comando \texttt{rotas}; eis o exemplo do O2 com quatro clientes a ver o filmeA:
+\begin{lstlisting}
+Fluxo          Origem  Métrica Saltos Destinos              Estado   Alternativas
+S1/filmeA      S1            1      1 O4,O5,cliente:PC5     ativa    O1(2) O3(2)
+S1/filmeB      S1            1      1 -                     inativa  O1(2) O3(2)
+S2/filmeB      S2            1      1 -                     inativa  O4(2) O5(2)
+\end{lstlisting}
+
+\subsubsection{Métrica.} O custo de uma rota é a soma acumulada dos custos das ligações. Cada ligação custa
+\[ c = 1\cdot\text{salto} + 2\cdot A + 3\cdot P + 1\cdot C, \]
+onde:
+\begin{itemize}
+\item $A$ é o RTT local da ligação (média das duas últimas medições do \msg{ALIVE}; a primeira, inflacionada pelo arranque da ligação, é ignorada) em degraus de 10\,ms. Usa-se o RTT inteiro, e não RTT/2, porque a ida e a volta não têm de demorar o mesmo. Usa-se a média de duas amostras, e não uma média exponencial (EWMA) como a do TCP~\cite{esr9}, porque com uma amostra a cada 10\,s uma EWMA com $\alpha=0{,}1$ levaria vários minutos a refletir uma mudança.
+\item $P$ são as perdas em degraus de 5\,\%, medidas numa janela de 5\,s pelas lacunas no \texttt{seq\_ligação} do próprio vídeo.
+\item $C$ é o número de fluxos de outros servidores que já passam na ligação. Só se contam os de outros servidores porque a árvore é por servidor: contar os do próprio tornaria mais caras as ligações por onde a árvore já passa, e a árvore fugiria de si própria e oscilaria.
+\end{itemize}
+As perdas têm o maior peso porque são o que mais degrada o vídeo. Os degraus dão histerese: com valores contínuos, a rota oscilava com o ruído da medição. Como as perdas só se medem onde passa vídeo, uma ligação abandonada deixa de ser medida: mantém o último valor durante um \emph{hold-down} de 30\,s (3 \emph{heartbeats}), como no RIP, e só depois o vai esquecendo ($\times$0,8 por janela), para voltar a ser experimentada. Por exemplo, uma ligação com 40\,ms em cada sentido (RTT de 80\,ms) custa $1+2\times8=17$, e uma ligação com 10\,\% de perdas custa $1+3\times2=7$.
+
+\subsection{Etapa 3: Teste dos percursos no \emph{overlay}}
+O comando \texttt{ping} de um servidor envia um \msg{PING} por cada fluxo ativo. Cada nó acrescenta-se ao campo \texttt{caminho}, regista-o e reenvia a mensagem aos seus Destinos. Só esta mensagem de teste transporta o caminho. Na Topologia~3, com os quatro clientes no filmeA, o O4 regista \texttt{S1 > O2 > O4 (2 saltos, 0.3 ms)}.
+
+\subsection{Etapa 4: \emph{Streaming} e construção dos fluxos}
+O servidor lê o MJPEG (o \texttt{movie.Mjpeg} do livro~\cite{kurose} ou um dos nossos três filmes) e envia uma \emph{frame} a cada 50\,ms, só se o fluxo tiver Destinos ou clientes. Cada servidor tem uma árvore, formada pelas Origens de todos os nós (Fig.~\ref{fig:arvores}), e cada ligação leva uma única cópia de cada fluxo. O \emph{onode} de cada cliente escolhe o servidor de menor custo que tem a \emph{stream} e reavalia a escolha a cada atualização de rotas, como uma CDN escolhe o nó de onde obter o conteúdo~\cite{esr2}. Um servidor local tem prioridade, mas isso nunca contraria o custo mínimo: o custo até si próprio é 0, e a regra existe só porque um servidor não guarda rota para si. Não há histerese na troca de servidor além dos degraus da métrica. A troca muda o SSRC e reinicia o número de sequência, e o cliente reinicia as estatísticas ao detetar a fonte nova.
+
+\subsubsection{Enquadramento nos protocolos \emph{multicast}.} A Tabela~\ref{tab:mc} situa a solução na classificação dada nas aulas teóricas~\cite{esrmc}. É um protocolo \emph{opt-in}, como o PIM-SM: só se reencaminha um fluxo depois de um nó a jusante o pedir (\msg{ATIVAR}), e a poda (\msg{DESATIVAR}) corta os ramos sem interessados. Ao contrário do PIM-SM, não usa uma árvore partilhada com um \emph{Rendezvous Point}: há uma árvore por fonte, como no PIM-DM e no DVMRP. Com dois servidores, o estado por fonte é pequeno e evitam-se os desvios pelo RP. O fluxo é identificado por (servidor, \emph{stream}), o equivalente ao par $(S,G)$ do \emph{source-specific multicast}. O vizinho a montante vem do vetor de distâncias, como no DVMRP; o estado é \emph{soft state}, como os \emph{joins} do PIM-SM; aceitar dados só da Origem é o teste RPF.
+
+\begin{table}[t]
+\centering\scriptsize
+\caption{Comparação com os protocolos de encaminhamento \emph{multicast} estudados~\cite{esrmc}.}\label{tab:mc}
+\begin{tabularx}{\textwidth}{@{}l l >{\raggedright}X >{\raggedright}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+Protocolo & Opt-in/out & Fonte específica (SSM) & Árvore & Vizinho a montante \\
+\midrule
+PIM-SM & opt-in & sim & partilhada ou por fonte & MRIB \\
+PIM-DM & opt-out & não & por fonte & MRIB \\
+DVMRP & opt-out & não & por fonte & vetor de distâncias \\
+\textbf{Esta solução} & \textbf{opt-in} & \textbf{sim: (servidor, stream)} & \textbf{por fonte} & \textbf{vetor de distâncias (Origem)} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+ Para observar as árvores, cada nó escreve só eventos da árvore (\emph{troca de pai O2\,$\rightarrow$\,O3}, \emph{novo filho O4}, \emph{inativo: poda enviada ao pai}) e o comando \texttt{arvore} mostra, por filme, o pai, os filhos e se está ativo. A ferramenta \texttt{tools/arvore.py} junta o estado local de todos os nós; é apenas observação.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.64\textwidth]{fig/arv4_S1.pdf}
+\caption{Árvore do S1 gerada por \texttt{tools/arvore.py}, com os 4 clientes a ver o filmeA. Tracejado: Origem de cada nó e o seu custo (árvore potencial). Grosso: ramos onde o vídeo está a passar. O S1 envia 2 cópias para 4 clientes; O1 e S2 não recebem nada (podados).}
+\label{fig:arvores}
+\end{figure}
+
+\subsection{Monitorização e recuperação de falhas}
+A monitorização é contínua: cada nó volta a escolher a Origem sempre que chega um anúncio e sempre que um vizinho cai ou volta. Se a Origem morrer, passa à melhor alternativa viável; quando volta, o nó regressa à melhor rota. Se nenhuma alternativa for viável, o nó envenena a rota e envia um \msg{PEDIDO\_SEQ}, que sobe pelas Origens até ao servidor, e este anuncia-se logo, como o \emph{seqno request} do Babel~\cite{babel}. Se um servidor falha, as \emph{streams} replicadas passam para o outro; se falha o \emph{onode} de um cliente, o vídeo regressa quando ele volta (o cliente pede de 1 em 1\,s).
+
+\subsubsection{Comunicação e escolha do \emph{heartbeat}.} Um requisito central é não haver comunicação desnecessária: numa ligação sem fluxo só passam o \msg{ALIVE} e o \msg{ANUNCIO}, ambos periódicos; vídeo, \msg{ATIVAR} e \msg{PING} só passam nos ramos da árvore, e as restantes mensagens são desencadeadas por eventos. A saída de um nó deteta-se logo (fecho do TCP ou \msg{ADEUS}); o período só condiciona a deteção de um nó \emph{congelado} e a medição do RTT. Medimos três valores com \texttt{tools/testar\_heartbeat.py} (Tabela~\ref{tab:hb}) e escolhemos \textbf{10\,s}: metade do tráfego de 5\,s, com um pior caso de deteção de 21\,s. Acima disso, o ganho em tráfego é pequeno e a deteção piora.
+
+\begin{table}[t]
+\centering\scriptsize
+\caption{Escolha do \emph{heartbeat} (Topologia~3; ligação O1--O3, sem fluxo).}\label{tab:hb}
+\begin{tabular}{rcccc}
+\toprule
+\emph{Heartbeat} & Controlo sem fluxo & Nó congelado & \emph{Relay} sai & \emph{Onode} do cliente volta \\
+\midrule
+5\,s & 96 msg/min (12,2\,KB) & 6--11\,s & 54\,ms & 2,8\,s \\
+\textbf{10\,s} & \textbf{48 msg/min (6,1\,KB)} & \textbf{11--21\,s} & \textbf{59\,ms} & \textbf{3,0\,s} \\
+15\,s & 32 msg/min (4,1\,KB) & 16--31\,s & 66\,ms & 3,0\,s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Extra: reparação do \emph{overlay} em falhas duplas.}\label{sec:reparacao}
+Considere-se C\,--\,O1, ligado a O2 e O3, ambos ligados a O4\,--\,S, sem ligação \emph{overlay} entre O1 e O4; o fluxo vai de O4 para O1. Enquanto não há perigo, ninguém sabe mais do que os seus vizinhos:
+\begin{enumerate}
+\item \textbf{Perigo.} Morre O2. O1 continua a receber por O3, mas para esse servidor resta-lhe um só vizinho com caminho e há um fluxo ativo. Só então envia \msg{ENDANGERED} a O3. O perigo é avaliado quando um vizinho cai e de 1 em 1\,s, localmente: também surge quando os outros vizinhos retiram a rota ou passam a receber deste nó.
+\item O3 responde \msg{ENDANGERED\_RESP} apenas com o IP da sua Origem (O4), que O1 guarda como reserva.
+\item \textbf{Falha dupla.} Se O3 também morrer e O1 ficar 2\,s sem caminho, abre uma \textbf{ligação de recurso} a O4. Funciona como as outras, mas custa mais 10, pelo que só é usada em último recurso. Tal como o \emph{multihoming} do SCTP~\cite{esrtp}, serve para redundância e não para repartir carga.
+\item Quando O2 ou O3 regressa, o caminho por ele volta a ser o mais barato; a ligação de recurso deixa de ser precisa e quem a abriu fecha-a.
+\end{enumerate}
+Na Topologia~3, se morrerem o O2 e o O3, o O4 obtém do O3 a sua Origem (o próprio S1) e liga-se diretamente ao S1 (T13). Se os dois caminhos falharem ao mesmo tempo, antes da resposta, não há reserva e o nó espera que um deles volte.
+
+\subsubsection{Parâmetros.} \emph{Heartbeat} de 10\,s (\msg{ALIVE}, \msg{ANUNCIO} e refresco do \msg{ATIVAR}); vizinho, rota ou Destino expiram ao fim de 21\,s (2 \emph{heartbeats} + 1\,s, tolera um atrasado); perdas numa janela de 5\,s ($\approx$100 pacotes) com \emph{hold-down} de 30\,s; a reparação espera 2\,s sem caminho e a ligação de recurso custa +10, para não reagir a falhas que o encaminhamento já resolve (\texttt{comum/config.py}).
+
+%=====================================================================
+\section{Testes e resultados}\label{sec:testes}
+
+Usámos as três topologias do enunciado no CORE, com o \emph{bootstrapper} sempre num PC dedicado: Cenário~1 (LAN, S1\,--\,O1\,--\,cliente), Cenário~2 (três \emph{routers}, S1\,--\,S2\,--\,cliente, com o S2 a reencaminhar o filmeA do S1) e Cenário~3 (Fig.~\ref{fig:overlay}). No CORE verificámos, em todos os cenários, o registo e a ligação dos vizinhos, as tabelas de rotas, o \msg{PING}, o vídeo a 20\,fps nos clientes, a mudança de rota com atraso e perdas, a recuperação de falhas e, no Wireshark, uma única cópia do fluxo a entrar num \emph{relay} e só o \emph{heartbeat} numa ligação sem fluxo.
+
+\subsubsection{Validação da métrica no CORE.} Alterámos uma coisa de cada vez com \texttt{tc netem} na interface do PC4 (O2), observando o O4 (PC9) com o PC8 a ver o filmeA (Tabela~\ref{tab:core}). Como o atraso é imposto à saída do O2, afeta todas as suas ligações, incluindo a ao S1; por isso o caminho pelo O2 custa o dobro do custo da ligação. Os custos medidos coincidiram com os previstos. O teste das perdas revelou uma oscilação: sem vídeo pela ligação abandonada, a perda decaía, o O4 voltava ao O2, voltava a medir perdas e fugia 5\,s depois, e o cliente apanhava as perdas em cada regresso. Foi isto que levou ao \emph{hold-down}.
+
+\begin{table}[t]
+\centering\scriptsize
+\caption{Métrica no CORE: ligação O4--O2 vista pelo O4 e Origem do O4 para o S1.}\label{tab:core}
+\begin{tabular}{llll}
+\toprule
+\texttt{netem} no O2 & Ligação O4--O2 & Caminho pelo O2 & Origem do O4 \\
+\midrule
+nenhum & RTT 0,7\,ms; custo 1 & 2 & O2 (empate com O3; menor IP) \\
+atraso 40\,ms & RTT 40,8\,ms; $1+2\times4=9$ & 18 & O3 (2) \\
+atraso 80\,ms & $1+2\times8=17$ & 34 & O3 (2) \\
+perdas 20\,\% & 32\,\% na janela; $1+3\times6=19$ & 21 & O3 (2); sem \emph{hold-down}, oscilava \\
+\multicolumn{4}{l}{Retirado o \texttt{netem} (atraso ou perdas), o custo volta a 1 e o O4 regressa ao O2.} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Testes automáticos.} Para obter medições repetíveis, construímos também um banco de testes (\texttt{tests/}) que lança a Topologia~3 em endereços de \emph{loopback}, onde o atraso e as perdas de cada ligação são emulados pelo próprio \emph{onode}. A Tabela~\ref{tab:res} resume os cenários; com o \emph{heartbeat} de 10\,s, passaram 29/29 verificações na Topologia~3 e 13/13 nos testes de falhas duplas.
+
+\begin{table}[t]
+\centering\scriptsize
+\caption{Cenários de teste automáticos e resultados (``corte'' = maior interrupção medida no cliente).}\label{tab:res}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+Teste & Cenário & Resultado \\
+\midrule
+T1/T2 & arranque; 4 clientes no filmeA & 20\,fps; o S1 envia 2 cópias; uma por ligação \\
+T3 & falha (saída) de um \emph{relay} & nova Origem; corte $\approx$50\,ms \\
+T4b & \emph{relay} bloqueado (sem fechar o TCP) & deteção pelo \emph{timeout} (até 21\,s); corte $\approx$14\,s \\
+T5/T8 & falha do \emph{onode} do cliente; cliente sai & retoma quando o \emph{onode} volta; poda ao longo do ramo \\
+T6 & 40\,ms na ligação O4--O2 (em cada sentido, RTT 80\,ms) & custo $1+2\times8$; O4 passa para O3 e volta \\
+T7 & falha de um servidor (filmeB nos dois) & troca para o outro servidor; corte $\approx$55\,ms \\
+T9 & 30\,\% de perdas emuladas numa ligação & perdas detetadas pelas lacunas do \texttt{seq\_ligação}; a Origem muda e, com o \emph{hold-down}, não volta à ligação má (0 trocas em 20\,s) \\
+T10/T11 & sem alternativa viável; a melhor rota morre e volta & \emph{poisoning} + \msg{PEDIDO\_SEQ}; regressa à melhor; corte $\approx$55\,ms \\
+T12 & ligação O1--O3, sem fluxo, 30\,s & 0 pacotes de vídeo; 24 mensagens de controlo (as previstas) \\
+T13 & morte catastrófica: O2 e O3 morrem (O4 sem caminho para o S1) & \msg{ENDANGERED}; ligação de recurso O4--S1; corte $\approx$2,2\,s; regressam e a árvore volta à original \\
+F1 & só um dos nós do meio morre & muda de rota; \msg{ENDANGERED} e reserva; \textbf{não} abre ligação de recurso \\
+F2 & os dois nós do meio morrem; um volta & ligação de recurso; corte $\approx$2,1\,s; regressa e fecha-a \\
+F4/F5 & morre o servidor; os dois do meio congelam juntos & sem ligação de recurso; sem reserva não há reparação (limitação) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Quando a falha é uma saída do processo (fecho do TCP), a recuperação demora cerca de 50\,ms (uma ou duas \emph{frames}), mesmo sem alternativa viável imediata, graças ao \msg{PEDIDO\_SEQ}; o pior caso é um nó congelado (até 21\,s). Na Topologia~3, só a morte simultânea dos dois caminhos do O4 (T13) abre uma ligação de recurso.
+
+%=====================================================================
+\section{Discussão: as decisões face à teoria}\label{sec:disc}
+
+Quase todas as decisões vêm dos dois requisitos do trabalho: cada nó só conhece os seus vizinhos, e onde não passa fluxo não há comunicação além da prevista. A Tabela~\ref{tab:teoria} compara cada decisão com a melhor opção teórica (o tipo de árvore está na Tabela~\ref{tab:mc}).
+
+\subsubsection{Porquê inundar os anúncios?} Para cada nó escolher a sua Origem, a informação de cada servidor tem de chegar a todos. A inundação é \emph{controlada}: cada ronda passa no máximo uma vez em cada sentido de cada ligação, e cada nó reenvia só o seu custo. A Tabela~\ref{tab:inund} compara com as alternativas. Com conhecimento global, o melhor seria o estado das ligações ou um controlador central; com os nossos requisitos, um vetor de distâncias proativo com condição de viabilidade (o Babel) é o que se usa em redes \emph{overlay} e \emph{mesh}.
+
+\begin{table}[t]
+\centering\scriptsize
+\caption{Como construir as rotas: a nossa inundação controlada e as alternativas.}\label{tab:inund}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright}p{3.0cm}>{\raggedright}p{3.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Alternativa & Vantagem & Porque não (ou o custo) \\
+\midrule
+\textbf{Inundação controlada de anúncios, proativa (DSDV, Babel)} & \textbf{rotas prontas antes do pedido; só vizinhos} & \textbf{\emph{heartbeat} mesmo sem clientes; uma ligação que piora só é anunciada na ronda seguinte} \\
+Estado das ligações (OSPF, MOSPF) & converge mais depressa & todos conheceriam a topologia \\
+Descoberta a pedido (AODV) & zero controlo sem clientes & inunda a rede a cada pedido e falha; sem medição contínua \\
+Controlador central (SDN) & árvore ótima global (Steiner) & NP-difícil; ponto único de falha; conhecimento global \\
+Árvore partilhada com RP (PIM-SM, CBT) & menos estado com muitas fontes & caminhos mais longos; RP é ponto único \\
+\emph{Flood-and-prune} do vídeo (PIM-DM, DVMRP) & sem sinalização de adesão & o vídeo inundaria ramos sem clientes \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+
+
+\begin{table}[t]
+\centering\scriptsize
+\caption{Decisões tomadas face à melhor opção teórica.}\label{tab:teoria}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright}p{1.5cm}>{\raggedright}p{2.75cm}>{\raggedright}p{2.05cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Decisão & Melhor em teoria & Nossa escolha & Porquê / custo \\
+\midrule
+Métrica & aditiva e estável; métricas dinâmicas oscilam~\cite{khanna} & composta, em degraus, com \emph{hold-down} & só o atraso é aditivo; perdas compõem-se como $1-\prod(1-p_i)$; carga é de gargalo \\
+Perdas & sondas ativas & passivas, com o vídeo & sondas violariam o silêncio; sem vídeo não há medida, daí o \emph{hold-down} \\
+Deteção de falhas & BFD, em ms~\cite{bfd}; sem tráfego extra, o vídeo como sinal de vida & \msg{ALIVE} a 10\,s, TCP & menos tráfego; trocando após 500\,ms sem vídeo da Origem, o corte do T4b desceria de 14\,s para menos de 1\,s \\
+RTT & mínimo ou mediana das amostras & média de 2 amostras & a média sofre com picos (uma retransmissão TCP deu 110\,ms) \\
+Falhas duplas & alternativas pré-calculadas (LFA~\cite{lfa}) & \msg{ENDANGERED}: pede 1 IP só em perigo & conhecimento mínimo; falha simultânea não é reparada \\
+N.º de sequência & época (arranque) + contador & hora do servidor (ms) & se o relógio recuar, os anúncios novos parecem antigos \\
+Entrega do vídeo & DASH: o melhor para vídeo a pedido; adapta o débito~\cite{esr9} & UDP/RTP em \emph{push}, por árvore & o DASH não partilha cópias; a árvore partilha (adequado ao vivo), mas não adapta o débito; juntar os dois exigiria uma árvore por qualidade \\
+Canal de controlo & SCTP ou QUIC: mensagens delimitadas, sem \emph{head-of-line}~\cite{esrtp} & TCP, JSON por linha & enquadramento e \msg{ALIVE} feitos na aplicação; com pouco tráfego, o \emph{head-of-line} não se nota \\
+Qualidade da receção & relatórios RTCP para o emissor & perdas por ligação, no \emph{onode} & a métrica precisa do custo de cada ligação e o servidor não adapta o débito \\
+Reprodução & \emph{buffer} com atraso adaptativo & \emph{frame} mostrada ao chegar & no CORE o \emph{jitter} é pequeno (limitação) \\
+Perdas no vídeo & FEC ou intercalação & evitar a ligação pela métrica & sem débito extra; FEC fica como trabalho futuro \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%=====================================================================
+\section{Conclusões e trabalho futuro}\label{sec:conc}
+
+Implementámos um serviço OTT sobre um \emph{overlay} aplicacional em que nenhum nó conhece o caminho completo, com árvores de uma cópia por ligação, uma métrica medida sem pacotes extra e recuperação de falhas simples e duplas.
+
+Como limitações, os vizinhos são definidos à mão no \emph{bootstrapper}, o cliente depende só do seu \emph{onode}, um nó congelado demora até 21\,s a ser detetado e as \emph{frames} de $\approx$4,7\,KB são fragmentadas pelo IP em 4 fragmentos, e perder um perde a \emph{frame} (cerca de 4 vezes a taxa de perdas de pacotes); as restantes estão nas Tabelas~\ref{tab:inund} e~\ref{tab:teoria}. Como trabalho futuro, propomos: usar o vídeo como sinal de vida nos ramos ativos; anúncios disparados quando o custo de uma ligação piora; um \emph{dissector} Wireshark para o protocolo; um \emph{buffer} de \emph{jitter} no cliente e FEC; fragmentação das \emph{frames} na aplicação (RTP/JPEG, RFC~2435); vizinhos escolhidos por proximidade.
+
+\begin{thebibliography}{99}
+\bibitem{kurose} Kurose, J., Ross, K.: Computer Networking, 9th edn. Pearson (2025)
+\bibitem{babel} Chroboczek, J., Schinazi, D.: The Babel Routing Protocol. RFC 8966 (2021)
+\bibitem{esr2} ESR: Application Layer, slides teóricos. UMinho (2026/27)
+\bibitem{esrmc} ESR: Multicast, slides teóricos. UMinho (2026/27)
+\bibitem{esr9} ESR: Multimedia Networking (Cap.~9), slides teóricos. UMinho (2026/27)
+\bibitem{esrtp} ESR: SIP, RTP, SCTP e QUIC, slides teóricos. UMinho (2026/27)
+\bibitem{rtp} Schulzrinne, H., et al.: RTP. RFC 3550 (2003)
+\bibitem{khanna} Khanna, A., Zinky, J.: Revised ARPANET Routing Metric. SIGCOMM (1989)
+\bibitem{bfd} Katz, D., Ward, D.: Bidirectional Forwarding Detection (BFD). RFC 5880 (2010)
+\bibitem{lfa} Atlas, A., Zinin, A.: IP Fast Reroute: Loop-Free Alternates. RFC 5286 (2008)
+\end{thebibliography}
+
+\end{document}

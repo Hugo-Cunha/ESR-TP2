@@ -43,10 +43,14 @@ def handle_desativar(db, ip, msg):
 ##################################################################################
 #* Acertar os pedidos com as rotas atuais
 
-def atualizar(db):
+def atualizar(db, so_urgente=True):
     """Chamada sempre que algo muda (rota, destino, vizinho). Para cada fluxo:
        - se é preciso e ainda não o pedimos à Origem atual -> ATIVAR (e DESATIVAR à antiga);
-       - se já não é preciso -> DESATIVAR (poda) e esquecê-lo."""
+       - se já não é preciso -> DESATIVAR (poda) e esquecê-lo.
+    so_urgente (por omissão): só se troca de pai se o atual já não serve (caiu ou
+    deixou de chegar ao servidor). A troca entre dois pais que funcionam só é feita
+    pelo ciclo de 1 s (svc_manter_rotas, so_urgente=False), para que as oscilações de
+    menos de 1 s, enquanto chegam anúncios e medições, não gerem ATIVAR/DESATIVAR."""
     escolher_servidores(db)
     for chave in list(db.fluxos):
         fluxo = db.fluxos[chave]
@@ -59,6 +63,8 @@ def atualizar(db):
         rota = db.rotas.get(fluxo.servidor)
         origem = rota.origem if rota else None
         if fluxo.preciso() and fluxo.pedido_a != origem:
+            if so_urgente and _pai_serve(db, fluxo, rota):
+                continue
             nome = db.nome_fluxo(fluxo)
             if fluxo.pedido_a:
                 _enviar(db, fluxo.pedido_a, Mensagem.DESATIVAR, fluxo)
@@ -78,6 +84,12 @@ def atualizar(db):
                 _enviar(db, fluxo.pedido_a, Mensagem.DESATIVAR, fluxo)
                 log(f"{db.nome_fluxo(fluxo)}: INATIVO (sem filhos): poda enviada ao pai {db.nome_de(fluxo.pedido_a)}")
             del db.fluxos[chave]
+
+
+def _pai_serve(db, fluxo, rota):
+    """O pai atual ainda está ligado e ainda chega ao servidor?"""
+    v = db.vizinhos.get(fluxo.pedido_a) if fluxo.pedido_a else None
+    return v is not None and v.ligado() and rota is not None and fluxo.pedido_a in rota.candidatos
 
 
 def _enviar(db, ip, tipo, fluxo):
