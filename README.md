@@ -140,7 +140,7 @@ Cobrem: árvore partilhada, falha abrupta, saída ordeira e nó congelado, mudan
 
 | Documento | Conteúdo |
 |---|---|
-| [`Relatorio/ESR-TP2-PL31-Relatorio.pdf`](Relatorio/ESR-TP2-PL31-Relatorio.pdf) | Relatório final: decisões, teoria, testes e limitações |
+| [`Relatorio/ESR-TP2-PL3-G1-Rel.pdf`](Relatorio/ESR-TP2-PL3-G1-Rel.pdf) | Relatório final: decisões, teoria, testes e limitações |
 | [`Projeto/README.md`](Projeto/README.md) | Decisões de desenho, protocolo, métrica, falhas e testes em detalhe |
 | [`Projeto/DEMO.md`](Projeto/DEMO.md) | Guião da demonstração passo a passo |
 | [`Projeto/ARVORES_TOPO3.md`](Projeto/ARVORES_TOPO3.md) | Árvores possíveis e escolhidas na Topologia 3 |

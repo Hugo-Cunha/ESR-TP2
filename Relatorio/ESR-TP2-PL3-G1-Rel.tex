@@ -357,7 +357,7 @@ Considere-se C\,--\,O1, ligado a O2 e O3, ambos ligados a O4\,--\,S, sem ligaç�
 \item \textbf{Falha dupla.} Se O3 também morrer e O1 ficar 2\,s sem caminho, abre uma \textbf{ligação de recurso} a O4. Funciona como as outras, mas custa mais 10, pelo que só é usada em último recurso. Tal como o \emph{multihoming} do SCTP~\cite{esrtp}, serve para redundância e não para repartir carga.
 \item Quando O2 ou O3 regressa, o caminho por ele volta a ser o mais barato; a ligação de recurso deixa de ser precisa e quem a abriu fecha-a.
 \end{enumerate}
-Na Topologia~3, se morrerem o O2 e o O3, o O4 obtém do O3 a sua Origem (o próprio S1) e liga-se diretamente ao S1 (T13). Se os dois caminhos falharem ao mesmo tempo, antes da resposta, não há reserva e o nó espera que um deles volte.
+Na Topologia~3, se morrerem o O2 e o O3, o O4 obtém do O3 a sua Origem (o próprio S1) e liga-se diretamente ao S1 (T13). A reserva só se apaga quando volta o vizinho que a deu, porque os caminhos restantes podem passar todos pelo mesmo nó (T14). Se os dois caminhos falharem ao mesmo tempo, antes da resposta, não há reserva e o nó espera que um deles volte.
 
 \subsubsection{Parâmetros.} \emph{Heartbeat} de 10\,s (\msg{ALIVE}, \msg{ANUNCIO} e refresco do \msg{ATIVAR}); vizinho, rota ou Destino expiram ao fim de 21\,s (2 \emph{heartbeats} + 1\,s, tolera um atrasado); perdas numa janela de 5\,s ($\approx$100 pacotes) com \emph{hold-down} de 30\,s; a reparação espera 2\,s sem caminho e a ligação de recurso custa +10, para não reagir a falhas que o encaminhamento já resolve (\texttt{comum/config.py}).
 
@@ -384,7 +384,7 @@ perdas 20\,\% & 32\,\% na janela; $1+3\times6=19$ & 21 & O3 (2); sem \emph{hold-
 \end{tabular}
 \end{table}
 
-\subsubsection{Testes automáticos.} Para obter medições repetíveis, construímos também um banco de testes (\texttt{tests/}) que lança a Topologia~3 em endereços de \emph{loopback}, onde o atraso e as perdas de cada ligação são emulados pelo próprio \emph{onode}. A Tabela~\ref{tab:res} resume os cenários; com o \emph{heartbeat} de 10\,s, passaram 29/29 verificações na Topologia~3 e 13/13 nos testes de falhas duplas.
+\subsubsection{Testes automáticos.} Para obter medições repetíveis, construímos também um banco de testes (\texttt{tests/}) que lança a Topologia~3 em endereços de \emph{loopback}, onde o atraso e as perdas de cada ligação são emulados pelo próprio \emph{onode}. A Tabela~\ref{tab:res} resume os cenários; com o \emph{heartbeat} de 10\,s, passaram 31/31 verificações na Topologia~3 e 13/13 nos testes de falhas duplas.
 
 \begin{table}[t]
 \centering\scriptsize
@@ -403,6 +403,7 @@ T9 & 30\,\% de perdas emuladas numa ligação & perdas detetadas pelas lacunas d
 T10/T11 & sem alternativa viável; a melhor rota morre e volta & \emph{poisoning} + \msg{PEDIDO\_SEQ}; regressa à melhor; corte $\approx$55\,ms \\
 T12 & ligação O1--O3, sem fluxo, 30\,s & 0 pacotes de vídeo; 24 mensagens de controlo (as previstas) \\
 T13 & morte catastrófica: O2 e O3 morrem (O4 sem caminho para o S1) & \msg{ENDANGERED}; ligação de recurso O4--S1; corte $\approx$2,2\,s; regressam e a árvore volta à original \\
+T14 & volta só o O2, que morre de novo & o O4 reabre o recurso com a reserva guardada \\
 F1 & só um dos nós do meio morre & muda de rota; \msg{ENDANGERED} e reserva; \textbf{não} abre ligação de recurso \\
 F2 & os dois nós do meio morrem; um volta & ligação de recurso; corte $\approx$2,1\,s; regressa e fecha-a \\
 F4/F5 & morre o servidor; os dois do meio congelam juntos & sem ligação de recurso; sem reserva não há reparação (limitação) \\
@@ -410,7 +411,7 @@ F4/F5 & morre o servidor; os dois do meio congelam juntos & sem ligação de rec
 \end{tabularx}
 \end{table}
 
-Quando a falha é uma saída do processo (fecho do TCP), a recuperação demora cerca de 50\,ms (uma ou duas \emph{frames}), mesmo sem alternativa viável imediata, graças ao \msg{PEDIDO\_SEQ}; o pior caso é um nó congelado (até 21\,s). Na Topologia~3, só a morte simultânea dos dois caminhos do O4 (T13) abre uma ligação de recurso.
+Quando a falha é uma saída do processo (fecho do TCP), a recuperação demora cerca de 50\,ms (uma ou duas \emph{frames}), mesmo sem alternativa viável imediata, graças ao \msg{PEDIDO\_SEQ}; o pior caso é um nó congelado (até 21\,s). Na Topologia~3, só a perda dos dois caminhos do O4 (T13 e T14) abre uma ligação de recurso.
 
 %=====================================================================
 \section{Discussão: as decisões face à teoria}\label{sec:disc}
@@ -465,7 +466,7 @@ Perdas no vídeo & FEC ou intercalação & evitar a ligação pela métrica & se
 
 Implementámos um serviço OTT sobre um \emph{overlay} aplicacional em que nenhum nó conhece o caminho completo, com árvores de uma cópia por ligação, uma métrica medida sem pacotes extra e recuperação de falhas simples e duplas.
 
-Como limitações, os vizinhos são definidos à mão no \emph{bootstrapper}, o cliente depende só do seu \emph{onode}, um nó congelado demora até 21\,s a ser detetado e as \emph{frames} de $\approx$4,7\,KB são fragmentadas pelo IP em 4 fragmentos, e perder um perde a \emph{frame} (cerca de 4 vezes a taxa de perdas de pacotes); as restantes estão nas Tabelas~\ref{tab:inund} e~\ref{tab:teoria}. Como trabalho futuro, propomos: usar o vídeo como sinal de vida nos ramos ativos; anúncios disparados quando o custo de uma ligação piora; um \emph{dissector} Wireshark para o protocolo; um \emph{buffer} de \emph{jitter} no cliente e FEC; fragmentação das \emph{frames} na aplicação (RTP/JPEG, RFC~2435); vizinhos escolhidos por proximidade.
+Como limitações, os vizinhos são definidos à mão no \emph{bootstrapper}, o cliente depende só do seu \emph{onode}, um nó congelado demora até 21\,s a ser detetado e as \emph{frames} de $\approx$4,7\,KB são fragmentadas pelo IP em 4 fragmentos, e perder um perde a \emph{frame} (cerca de 4 vezes as perdas de pacotes); as restantes estão nas Tabelas~\ref{tab:inund} e~\ref{tab:teoria}. Como trabalho futuro, propomos: usar o vídeo como sinal de vida nos ramos ativos; anúncios disparados quando o custo de uma ligação piora; um \emph{buffer} de \emph{jitter} no cliente e FEC; fragmentação das \emph{frames} na aplicação (RTP/JPEG, RFC~2435).
 
 \begin{thebibliography}{99}
 \bibitem{kurose} Kurose, J., Ross, K.: Computer Networking, 9th edn. Pearson (2025)

@@ -104,6 +104,7 @@ Overlay (`configs/overlay_topo3.json`): S1 = Server, S2 = Server2, O1 = PC1, O2 
 1. Abrir `Topologia/Topologia_test3.xml` no CORE → **Start** → esperar ~30 s (OSPF).
 2. Testar a rede física: no terminal do **Bootstrapper**, `ping -c2 10.0.20.21` (PC8). Se não responder, o problema é do routing, não do código.
 3. Em **cada terminal** (duplo clique no PC): `cd /volume/ESR-TP2/Projeto`
+4. Depois de arrancar todos os nós, **esperar ~40 s** antes do primeiro teste. No arranque, um nó pode medir perdas nos primeiros pacotes de vídeo e fugir dessa ligação durante o *hold-down* (30 s); passado esse tempo, a árvore estabiliza.
 
 ## C.1 Arrancar (por esta ordem)
 
@@ -189,8 +190,8 @@ Arrancar bootstrapper, servidores e onodes, **ainda sem clientes**.
 | 7 | `stop` no PC8 | PC9: `INATIVO (sem filhos): poda enviada ao pai O2`; PC4: `o filho O4 saiu (poda)`; o O2 continua ATIVO (tem o PC5) | "A poda sobe só até onde ainda há filhos." |
 | 8 | `stop` no PC5 | PC4: `INATIVO ... poda enviada ao pai S1`; Server: `S1/filmeA: INATIVO (sem filhos): deixo de enviar`; Wireshark no Server: o filmeA pára | "Se em cima ninguém precisa, não pode haver dados a fluir." |
 | 9 | `play filmeA` no PC8 e no PC5 | volta tudo ao passo 4 | — |
-| 10 | Ligação **PC4–s5** (acesso do O2) → **Delay 40000 µs** | ao fim de 10–20 s, PC9: `Árvore S1: pai O2 -> O3` e `S1/filmeA: troca de pai O2 -> O3`; o PC5 continua no O2 | "A latência mede-se por baixo (RTT do ALIVE) e muda a árvore por cima: 1 + 2×8 = 17 pelo O2 contra 2 pelo O3." |
-| 11 | Delay 0 | PC9: `pai O3 -> O2` | "Volta à melhor rota quando ela recupera." |
+| 10 | Ligação **PC4–s5** (acesso do O2) → **Delay 40000 µs** | ao fim de 10–20 s, PC9: `Árvore S1: pai O2 -> O3` e `S1/filmeA: troca de pai O2 -> O3`; PC4: `o filho O4 saiu (poda)` e, se não tiver mais filhos, `poda enviada ao pai S1`; `rotas` no PC9: S1 pelo O3 (2), alternativa **O2(18)** | "A latência mede-se por baixo (RTT do ALIVE) e muda a árvore por cima: cada ligação do O2 passa a custar 1 + 2×4 = 9, logo 18 pelo O2 contra 2 pelo O3. O fluxo antigo é cancelado no O2." |
+| 11 | Delay 0 | 10–25 s depois (a média das 2 últimas amostras de RTT precisa de 2 *heartbeats*), PC9: `pai O3 -> O2`; PC2 (O3): `o filho O4 saiu (poda)` | "Volta à melhor rota quando ela recupera." |
 | 12 | (opcional) **Loss 20%** e depois 0 | o mesmo, com as perdas (secção C.4) | "As perdas medem-se com o próprio vídeo; o hold-down evita voltar logo." |
 
 ### Parte 3 — Mortes, até à catastrófica
@@ -198,23 +199,35 @@ Arrancar bootstrapper, servidores e onodes, **ainda sem clientes**.
 | # | Fazer | O que se vê | O que dizer |
 |---|---|---|---|
 | 13 | **Ctrl+C no PC4 (O2)** | PC9: `troca de pai O2 -> O3` (o PC8 nem pára); PC5: `Sem vídeo` (era o onode dele); PC9: `Em perigo para S1 ... só me resta O3` e `Reserva: se O3 cair, ligo-me a S1` | "O O4 ficou só com um caminho: pergunta ao O3 **apenas** o próximo salto (ENDANGERED)." |
-| 14 | **Ctrl+C no PC2 (O3)** — morte catastrófica | PC9: `fiquei sem pai`; 2 s depois `a abrir ligação de recurso a S1` e `troca`/`ATIVO, pedido ao pai S1`; PC8: `A receber 'filmeA' (vídeo parado durante ~2 s)`; o PC3 fica sem vídeo (o O3 era o onode dele) | "Com os dois caminhos mortos, o O4 liga-se à reserva. É o único caso em que um nó se liga a alguém que não é seu vizinho." |
-| 15 | Voltar a arrancar o O2 e o O3 | PC9: `pai S1 -> O2`; `Ligação de recurso a S1 já não é precisa: a fechar`; `arvore` igual ao passo 5; PC5 e PC3 voltam a ver | "Pomos tudo de volta e a árvore volta a ser a original." |
-| 16 | **Ctrl+C no Server (S1)** | PC3: `A stream passou a vir de outra fonte` (filmeB passa para o S2); PC8: `nenhum servidor tem esta stream` (só o S1 tinha o filmeA) | "O filmeB está replicado; o filmeA não." |
-| 17 | Voltar a arrancar o S1 | o PC8 volta a ver (SSRC novo, o cliente recomeça sozinho) | — |
+| 14 | **Ctrl+C no PC2 (O3)**, morte catastrófica. Antes, abrir Wireshark no PC9 com `ip.addr==10.0.18.20 && ip.addr==10.0.20.20` (vazio até aqui) | PC9: `fiquei sem pai`; 2 s depois `a abrir ligação de recurso a S1` e `troca`/`ATIVO, pedido ao pai S1`; PC8: `A receber 'filmeA' (vídeo parado durante ~2 s)`; o PC3 fica sem vídeo (o O3 era o onode dele) | "Com os dois caminhos mortos, o O4 liga-se à reserva. É o único caso em que um nó se liga a alguém que não é seu vizinho." No Wireshark: o primeiro pacote S1–O4 é o SYN; depois OLA, ANUNCIO, ATIVAR e o vídeo. |
+| 15 | Voltar a arrancar **só o O2** | PC9: `troca de pai S1 -> O2`; 2–3 s depois `Ligação de recurso a S1 já não é precisa: a fechar`; Wireshark: DESATIVAR, ADEUS, FIN e depois nada | "Quando o nó do meio volta, voltamos a usá-lo e o recurso fecha-se." |
+| 15b | **Ctrl+C no PC4 (O2)** outra vez, com o O3 ainda em baixo | PC9: `fiquei sem pai` e, 2 s depois, `a abrir ligação de recurso a S1`, **sem** novo ENDANGERED; Wireshark: novo SYN e o vídeo volta (T14) | "O O5 e o S2 pareciam caminhos alternativos, mas passavam pelo O2. A reserva só se apaga quando volta o vizinho que a deu (o O3)." |
+| 15c | Voltar a arrancar o O2 e o O3 | PC9: `pai S1 -> O2`; o recurso fecha; `arvore` igual ao passo 5; PC5 e PC3 voltam a ver | "Pomos tudo de volta e a árvore volta a ser a original." |
+| 16 | **Ctrl+C no Server (S1)** | PC3: `A stream passou a vir de outra fonte (SSRC ... -> ...)` (filmeB passa para o S2); PC8: `nenhum servidor tem esta stream` (só o S1 tinha o filmeA) | "O filmeB está replicado; o filmeA não." |
+| 17 | Voltar a arrancar o S1 | o PC8 volta a ver; o PC3 regressa ao S1 (custo 1) com um SSRC diferente do inicial | "O SSRC é aleatório em cada arranque: o cliente reconhece um servidor que reiniciou." |
 
 ### Parte 4 — Tudo de volta, e as provas
 
 | # | Fazer | O que se vê | O que dizer |
 |---|---|---|---|
 | 18 | `arvore` em todos os onodes | igual ao fim da Parte 1 | "Depois de todas as falhas, a rede volta ao estado inicial." |
-| 19 | Wireshark no PC1 (O1), filtro `ip.addr==10.0.18.21 && ip.addr==10.0.19.21` (ligação O1–O3, sem filhos) | só `ALIVE`/`ALIVE_RESP` e `ANUNCIO`, a cada 10 s; nenhum UDP 6001 | "Onde não há fluxo só passa o heartbeat previsto." |
+| 19 | Wireshark no PC1 (O1), filtro `ip.addr==10.0.18.21 && ip.addr==10.0.19.21` (ligação O1–O3, sem filhos); depois `... && (udp \|\| ip.flags.mf==1 \|\| ip.frag_offset>0)` | só TCP 6000 a cada 10 s (`ALIVE`/`ALIVE_RESP` e `ANUNCIO`); com o segundo filtro, a lista fica **vazia**. Em números (no PC1): ver o bloco abaixo, medido: **0** de vídeo e **32** pacotes TCP em 30 s | "Onde não há fluxo só passa o heartbeat previsto: 24 mensagens, 32 pacotes TCP com os ACK, zero vídeo." |
 | 20 | Wireshark no PC4 (O2), `udp.port==6001` | 1 fluxo a entrar (do S1), 2 a sair (O4 e PC5) | "Uma cópia por ligação; o relay replica." |
-| 21 | No contentor: `python3 tests/test_scenarios.py` e `python3 tests/test_falha_dupla.py` | todos os testes passam (Topologia 3 em loopback, ~15 min) | "Os mesmos cenários, automatizados." |
+| 21 | No contentor: `python3 tests/test_scenarios.py` e `python3 tests/test_falha_dupla.py` | 31/31 e 13/13 (Topologia 3 em loopback, ~15 min) | "Os mesmos cenários, automatizados." |
+
+Contagem na ligação O1–O3 (passo 19), no terminal do **PC1**:
+
+```bash
+timeout 30 tcpdump -ni eth0 -w /tmp/o1o3.pcap 'host 10.0.18.21 and host 10.0.19.21'
+tcpdump -nr /tmp/o1o3.pcap 'udp or ip[6:2] & 0x1fff != 0' | wc -l    # vídeo: 0
+tcpdump -nr /tmp/o1o3.pcap 'tcp port 6000' | wc -l                    # controlo: ~32
+```
+
+No Wireshark, alguns pacotes da porta 6000 aparecem como **X11** ("Unknown eventcode"): é a porta convencional do X11 e o Wireshark tenta interpretar o nosso JSON. Antes de mostrar: **Analyze → Enabled Protocols** → desmarcar X11 (ou **Decode As…**, TCP 6000 → None).
 
 ## C.4 Validação da métrica com `tc netem` (Tabela 6 do relatório)
 
-Uma alteração de cada vez, no terminal do **PC4 (O2)**, com o PC8 a ver o filmeA. Depois de cada passo, esperar ~15 s e ver `vizinhos` e `rotas` no **PC9 (O4)**. O `netem` só atua à **saída** do PC4, por isso 40 ms dão RTT ≈ 41 ms (custo 1 + 2×4 = 9); no passo 11 do guião, o atraso do CORE aplica-se nos dois sentidos (RTT 80 ms, custo 17).
+Uma alteração de cada vez, no terminal do **PC4 (O2)**, com o PC8 a ver o filmeA. Depois de cada passo, esperar ~15 s e ver `vizinhos` e `rotas` no **PC9 (O4)**. O `netem` só atua à **saída** do PC4, por isso 40 ms dão RTT ≈ 41 ms (custo 1 + 2×4 = 9). O Delay de 40000 µs na ligação do CORE (passo 10) deu o mesmo no reteste: custo 9 por ligação e O2(18) no PC9.
 
 | Passo | Comando no PC4 | Esperado no PC9 |
 |---|---|---|
@@ -237,3 +250,6 @@ Uma alteração de cada vez, no terminal do **PC4 (O2)**, com o PC8 a ver o film
 | `Address already in use` | já há um programa a correr nesse PC | `pkill -f "onode.py\|servidor.py\|cliente.py"` |
 | `no display name` (cliente) | terminal sem acesso ao ecrã | `export DISPLAY=:0` ou usar `--sem-gui` |
 | `recusou o registo` | o IP do PC não está no `configs/overlay_topoN.json` do cenário | só onodes/servidores se registam; confirmar o PC |
+| cliente: `No module named 'PIL'` | imagem do CORE reconstruída sem o Pillow | no portátil: `docker exec core apt-get install -y python3-pil python3-pil.imagetk python3-tk` (ou juntar ao `packages.txt`) |
+| `./core-gui` fica parado e o contentor aparece como `<id>_core` | o `docker-compose` antigo (v1) recria e mata o contentor criado pelo `docker compose` (v2) | `sudo apt remove docker-compose`; `docker rm -f <id>`; `docker compose up -d core`; `./core-gui` |
+| Wireshark mostra X11 na porta 6000 | porta convencional do X11 | Analyze → Enabled Protocols → desmarcar X11 |
